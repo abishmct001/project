@@ -1,0 +1,13 @@
+/* எல்லா பழைய டிசைன்களையும் அழித்துவிட்டு, ஸ்க்ரீன் முழுவதையும் பயன்படுத்தும் கோடு */
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html, body, #root {
+  width: 100%;
+  height: 100vh;
+  font-family: Arial, sans-serif;
+  background-color: #f4f7f6;
+}
