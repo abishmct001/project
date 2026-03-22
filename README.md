@@ -18,5 +18,3 @@ A full-stack, real-time project management tool built to handle tasks, file uplo
 * **Real-time Communication:** WebSockets
 * **Automation:** Telegram API
 
-## 👨‍💻 Developer
-Built with ❤️ by **Abish**

@@ -1,216 +1,182 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useNavigate, Link } from 'react-router-dom';
 import axios from 'axios';
 
 function Dashboard() {
-  const navigate = useNavigate();
-  
-  const [projects, setProjects] = useState([]); 
-  const [showModal, setShowModal] = useState(false); 
+  const [projects, setProjects] = useState([]);
   const [newProjectName, setNewProjectName] = useState('');
   const [newProjectDesc, setNewProjectDesc] = useState('');
-
-  const [memberInput, setMemberInput] = useState('');
-  const [tempMembers, setTempMembers] = useState([]);
-
-  const currentUsername = localStorage.getItem('username') || 'User';
+  
+  const navigate = useNavigate();
   const token = localStorage.getItem('token');
+  const username = localStorage.getItem('username') || 'User';
 
-  // லாக் அவுட் பங்க்ஷன்
-  const handleLogout = useCallback(() => {
-    localStorage.removeItem('token'); 
-    localStorage.removeItem('username');
-    navigate('/'); 
-  }, [navigate]);
+  // --- AI Chatbot States ---
+  const [isChatOpen, setIsChatOpen] = useState(false);
+  const [chatInput, setChatInput] = useState('');
+  const [messages, setMessages] = useState([
+    { sender: 'ai', text: `வணக்கம் ${username}! நான் உங்கள் AI Project Manager 🤖. எந்த ப்ராஜெக்ட் பற்றித் தெரிந்துகொள்ள வேண்டும்? (உதாரணம்: "E-Commerce ஸ்டேட்டஸ் என்ன?")` }
+  ]);
+  const [isTyping, setIsTyping] = useState(false);
+  const chatEndRef = useRef(null);
 
-  // 1. Data Fetching & WebSockets (ESLint Error வராமல்)
-  useEffect(() => {
-    if (!token) {
-      navigate('/');
-      return;
-    }
-
-    const fetchProjects = async () => {
-      try {
-        const response = await axios.get('http://127.0.0.1:8000/projects/', {
-          headers: { Authorization: `Bearer ${token}` }
-        });
-        setProjects(response.data);
-      } catch (error) {
-        if (error.response && error.response.status === 401) {
-          handleLogout();
-        }
-      }
-    };
-
-    // முதல் முறை டேட்டாவை எடுக்க
-    fetchProjects();
-
-    // --- Dashboard WebSocket Connection ---
-    const ws = new WebSocket('ws://127.0.0.1:8000/ws/updates');
-    
-    ws.onopen = () => {
-      console.log("✅ Dashboard WebSocket Connected!");
-    };
-
-    ws.onmessage = (event) => {
-      console.log("🔔 Dashboard Update Received:", event.data);
-      // புதிய ப்ராஜெக்ட் உருவாக்கப்பட்டால், உடனே லிஸ்ட்டை ரீலோட் செய்
-      fetchProjects(); 
-    };
-
-    ws.onerror = (error) => {
-      console.error("❌ Dashboard WebSocket Error:", error);
-    };
-
-    ws.onclose = () => {
-      console.log("⚠️ Dashboard WebSocket Disconnected!");
-    };
-
-    // Cleanup Function
-    return () => {
-      if (ws.readyState === 1) {
-        ws.close();
-      }
-    };
-  }, [token, navigate, handleLogout]); 
-
-  // தற்காலிக லிஸ்டில் மெம்பரை சேர்க்க
-  const addMemberToList = () => {
-    if (memberInput.trim() === '') return;
-    if (tempMembers.includes(memberInput)) {
-      alert("இந்த மெம்பர் ஏற்கனவே பட்டியலில் உள்ளார்!");
-      return;
-    }
-    setTempMembers([...tempMembers, memberInput]);
-    setMemberInput('');
-  };
-
-  // லிஸ்டில் இருந்து மெம்பரை நீக்க
-  const removeMemberFromList = (nameToRemove) => {
-    setTempMembers(tempMembers.filter(name => name !== nameToRemove));
-  };
-
-  const handleAddProjectSubmit = async (e) => {
-    e.preventDefault();
+  // 1. ஃபங்ஷனை useCallback மூலம் பாதுகாப்பாக உருவாக்குதல்
+  const fetchProjects = useCallback(async () => {
     try {
-      // 1. Project-ஐ உருவாக்குகிறோம்
-      const projectResponse = await axios.post('http://127.0.0.1:8000/projects/', {
-        name: newProjectName, 
-        description: newProjectDesc,
-        org_id: null 
-      }, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-
-      const projectId = projectResponse.data.id;
-
-      // 2. சேர்த்த மெம்பர் பெயர்களை Backend-க்கு அனுப்ப
-      if (tempMembers.length > 0) {
-        for (const member of tempMembers) {
-          await axios.post(`http://127.0.0.1:8000/projects/${projectId}/add_member_text/`, 
-            { member_name: member },
-            { headers: { Authorization: `Bearer ${token}` } }
-          );
-        }
-      }
-
-      // 3. Modal-ஐ மூடிவிட்டு டேட்டாவை ரீசெட் செய்தல்
-      setShowModal(false);
-      setNewProjectName('');
-      setNewProjectDesc('');
-      setTempMembers([]); 
-      // fetchProjects() இங்கே தேவையில்லை, WebSocket தானாகவே பார்த்துக்கொள்ளும்!
-      
+      const res = await axios.get('http://127.0.0.1:8000/projects/', { headers: { Authorization: `Bearer ${token}` } });
+      setProjects(res.data);
     } catch (error) {
-      console.error(error);
-      alert("Failed to add project or members.");
+      console.error(error); // Error unused வார்னிங்கைத் தடுக்க
+      if (error.response?.status === 401) navigate('/');
+    }
+  }, [token, navigate]);
+
+  // 2. useEffect-ல் பயன்படுத்துதல்
+  useEffect(() => {
+    if (!token) return navigate('/');
+    
+    // eslint-disable-next-line
+    fetchProjects();
+    
+  }, [token, navigate, fetchProjects]);
+
+  // மெசேஜ் வந்ததும் தானாகவே கீழே ஸ்க்ரோல் செய்ய
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
+
+  // 3. Project உருவாக்கும் ஃபங்ஷன் (Error variable பயன்படுத்தப்பட்டுள்ளது)
+  const handleCreateProject = async (e) => {
+    e.preventDefault();
+    if (!newProjectName.trim()) return;
+    try {
+      await axios.post('http://127.0.0.1:8000/projects/', { name: newProjectName, description: newProjectDesc }, { headers: { Authorization: `Bearer ${token}` } });
+      setNewProjectName(''); setNewProjectDesc('');
+      fetchProjects();
+    } catch (error) { 
+      console.error(error); // Error Variable பயன்படுத்தப்பட்டுவிட்டது
+      alert("Error creating project"); 
     }
   };
 
-  const goToProject = (id) => {
-    navigate(`/project/${id}`);
+  const handleLogout = () => {
+    localStorage.removeItem('token');
+    localStorage.removeItem('username');
+    navigate('/');
+  };
+
+  // --- AI Chatbot Send Message Logic ---
+  const handleSendMessage = async (e) => {
+    e.preventDefault();
+    if (!chatInput.trim()) return;
+
+    const userText = chatInput;
+    setMessages(prev => [...prev, { sender: 'user', text: userText }]);
+    setChatInput('');
+    setIsTyping(true);
+
+    try {
+      const res = await axios.post('http://127.0.0.1:8000/chat/', 
+        { message: userText }, 
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      setMessages(prev => [...prev, { sender: 'ai', text: res.data.reply }]);
+    } catch (error) {
+      console.error(error); // இங்கும் error variable பயன்படுத்தப்பட்டுள்ளது
+      setMessages(prev => [...prev, { sender: 'ai', text: "❌ எரர்: AI-ஐ தொடர்புகொள்ள முடியவில்லை." }]);
+    }
+    setIsTyping(false);
   };
 
   return (
-    <div style={{ padding: '40px', fontFamily: 'Arial, sans-serif', backgroundColor: '#f4f7f6', minHeight: '100vh' }}>
+    <div style={{ padding: '30px', fontFamily: 'Arial, sans-serif', backgroundColor: '#f4f7f6', minHeight: '100vh', position: 'relative' }}>
       
-      {/* Header Section */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '30px', backgroundColor: 'white', padding: '20px', borderRadius: '10px', boxShadow: '0 2px 10px rgba(0,0,0,0.05)' }}>
-        <div>
-          <h1 style={{ color: '#333', margin: 0 }}>My Projects</h1>
-          <p style={{ color: '#666', margin: '5px 0 0 0' }}>Welcome back, <strong>{currentUsername}</strong>! 👋</p>
-        </div>
+      {/* Header */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', backgroundColor: 'white', padding: '20px', borderRadius: '10px', boxShadow: '0 2px 10px rgba(0,0,0,0.05)', marginBottom: '30px' }}>
+        <h1 style={{ margin: 0, color: '#333' }}>Hi, {username} 👋</h1>
+        <button onClick={handleLogout} style={{ padding: '10px 15px', backgroundColor: '#dc3545', color: 'white', border: 'none', borderRadius: '5px', cursor: 'pointer', fontWeight: 'bold' }}>Logout</button>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: '30px' }}>
         
-        <div style={{ display: 'flex', gap: '10px' }}>
-          <button onClick={() => setShowModal(true)} style={{ padding: '12px 20px', backgroundColor: '#28a745', color: 'white', border: 'none', borderRadius: '5px', cursor: 'pointer', fontWeight: 'bold' }}>
-            + Add Project
-          </button>
-          <button onClick={handleLogout} style={{ padding: '12px 20px', backgroundColor: '#dc3545', color: 'white', border: 'none', borderRadius: '5px', cursor: 'pointer', fontWeight: 'bold' }}>
-            Logout 🔒
-          </button>
+        {/* Create Project Form */}
+        <div style={{ backgroundColor: 'white', padding: '25px', borderRadius: '10px', boxShadow: '0 4px 12px rgba(0,0,0,0.08)', height: 'fit-content' }}>
+          <h3 style={{ margin: '0 0 20px 0', color: '#333' }}>✨ Create New Project</h3>
+          <form onSubmit={handleCreateProject} style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
+            <input type="text" placeholder="Project Name" value={newProjectName} onChange={(e) => setNewProjectName(e.target.value)} required style={inputStyle} />
+            <textarea placeholder="Description" value={newProjectDesc} onChange={(e) => setNewProjectDesc(e.target.value)} rows="3" style={inputStyle} />
+            <button type="submit" style={saveBtn}>Create Project</button>
+          </form>
         </div>
-      </div>
 
-      {/* Projects Grid */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '20px' }}>
-        {projects.length === 0 ? (
-          <p style={{ color: '#666', gridColumn: '1 / -1', textAlign: 'center', marginTop: '50px' }}>No projects found. Create one!</p>
-        ) : (
-          projects.map((project) => (
-            <div key={project.id} onClick={() => goToProject(project.id)} style={{ backgroundColor: 'white', padding: '25px', borderRadius: '10px', boxShadow: '0 4px 12px rgba(0,0,0,0.08)', cursor: 'pointer', transition: 'transform 0.2s' }} onMouseEnter={(e) => e.currentTarget.style.transform = 'translateY(-5px)'} onMouseLeave={(e) => e.currentTarget.style.transform = 'translateY(0)'}>
-              <h3 style={{ margin: '0 0 10px 0', color: '#007bff' }}>{project.name}</h3>
-              <p style={{ color: '#666', fontSize: '14px', marginBottom: 0 }}>{project.description || "No description provided."}</p>
-            </div>
-          ))
-        )}
-      </div>
-
-      {/* Modal - Add Project */}
-      {showModal && (
-        <div style={{ position: 'fixed', top: 0, left: 0, width: '100%', height: '100%', backgroundColor: 'rgba(0,0,0,0.6)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000 }}>
-          <div style={{ backgroundColor: 'white', padding: '30px', borderRadius: '12px', width: '450px', boxShadow: '0 10px 25px rgba(0,0,0,0.2)' }}>
-            <h2 style={{ marginBottom: '20px', color: '#333' }}>New Project</h2>
-            <form onSubmit={handleAddProjectSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}>
-              <input type="text" placeholder="Project Name" value={newProjectName} onChange={(e) => setNewProjectName(e.target.value)} required style={{ padding: '12px', borderRadius: '6px', border: '1px solid #ddd' }} />
-              <textarea placeholder="Project Description" value={newProjectDesc} onChange={(e) => setNewProjectDesc(e.target.value)} rows="3" style={{ padding: '12px', borderRadius: '6px', border: '1px solid #ddd', resize: 'none' }} />
-
-              {/* Member Adding Section */}
-              <div>
-                <label style={{ display: 'block', marginBottom: '8px', fontWeight: 'bold', fontSize: '14px' }}>Add Members:</label>
-                <div style={{ display: 'flex', gap: '10px' }}>
-                  <input 
-                    type="text" 
-                    placeholder="Member Name" 
-                    value={memberInput}
-                    onChange={(e) => setMemberInput(e.target.value)}
-                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addMemberToList(); } }}
-                    style={{ flex: 1, padding: '10px', borderRadius: '6px', border: '1px solid #ddd' }}
-                  />
-                  <button type="button" onClick={addMemberToList} style={{ padding: '10px 15px', backgroundColor: '#007bff', color: 'white', border: 'none', borderRadius: '6px', cursor: 'pointer' }}>Add</button>
+        {/* Project List */}
+        <div>
+          <h2 style={{ color: '#333', marginTop: 0 }}>Your Projects</h2>
+          {projects.length === 0 ? <p style={{ color: '#888' }}>No projects found. Create one to get started!</p> : null}
+          
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: '20px' }}>
+            {projects.map(p => (
+              <Link to={`/project/${p.id}`} key={p.id} style={{ textDecoration: 'none', color: 'inherit' }}>
+                <div style={{ backgroundColor: 'white', padding: '20px', borderRadius: '10px', boxShadow: '0 4px 12px rgba(0,0,0,0.08)', cursor: 'pointer', transition: 'transform 0.2s' }} 
+                     onMouseOver={e => e.currentTarget.style.transform = 'translateY(-5px)'} 
+                     onMouseOut={e => e.currentTarget.style.transform = 'translateY(0)'}>
+                  <h3 style={{ margin: '0 0 10px 0', color: '#007bff' }}>📁 {p.name}</h3>
+                  <p style={{ color: '#666', fontSize: '14px', margin: 0 }}>{p.description || "No description provided."}</p>
                 </div>
-
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '12px' }}>
-                  {tempMembers.map((name, index) => (
-                    <div key={index} style={{ backgroundColor: '#e9ecef', padding: '5px 12px', borderRadius: '20px', fontSize: '13px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      👤 {name}
-                      <span onClick={() => removeMemberFromList(name)} style={{ cursor: 'pointer', color: '#dc3545', fontWeight: 'bold', fontSize: '16px' }}>×</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '15px' }}>
-                <button type="button" onClick={() => setShowModal(false)} style={{ padding: '10px 20px', backgroundColor: '#6c757d', color: 'white', border: 'none', borderRadius: '6px', cursor: 'pointer' }}>Cancel</button>
-                <button type="submit" style={{ padding: '10px 20px', backgroundColor: '#28a745', color: 'white', border: 'none', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer' }}>Save Project</button>
-              </div>
-            </form>
+              </Link>
+            ))}
           </div>
         </div>
-      )}
+      </div>
+
+      {/* --- AI Chatbot Floating Widget --- */}
+      <div style={{ position: 'fixed', bottom: '30px', right: '30px', zIndex: 1000 }}>
+        
+        {/* Chatbot Window */}
+        {isChatOpen && (
+          <div style={{ width: '350px', height: '450px', backgroundColor: 'white', borderRadius: '15px', boxShadow: '0 10px 30px rgba(0,0,0,0.2)', display: 'flex', flexDirection: 'column', marginBottom: '15px', overflow: 'hidden' }}>
+            
+            {/* Chat Header */}
+            <div style={{ backgroundColor: '#6200ea', color: 'white', padding: '15px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong style={{ fontSize: '16px' }}>🤖 AI Project Manager</strong>
+              <button onClick={() => setIsChatOpen(false)} style={{ background: 'none', border: 'none', color: 'white', cursor: 'pointer', fontSize: '18px', fontWeight: 'bold' }}>✖</button>
+            </div>
+
+            {/* Chat Messages */}
+            <div style={{ flex: 1, padding: '15px', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '10px', backgroundColor: '#f9f9f9' }}>
+              {messages.map((msg, idx) => (
+                <div key={idx} style={{ alignSelf: msg.sender === 'user' ? 'flex-end' : 'flex-start', backgroundColor: msg.sender === 'user' ? '#007bff' : '#e0e0e0', color: msg.sender === 'user' ? 'white' : '#333', padding: '10px 14px', borderRadius: '15px', borderBottomRightRadius: msg.sender === 'user' ? '2px' : '15px', borderBottomLeftRadius: msg.sender === 'ai' ? '2px' : '15px', maxWidth: '85%', fontSize: '14px', lineHeight: '1.4', whiteSpace: 'pre-wrap' }}>
+                  {msg.text}
+                </div>
+              ))}
+              {isTyping && <div style={{ alignSelf: 'flex-start', color: '#888', fontSize: '12px', fontStyle: 'italic' }}>AI is typing...</div>}
+              <div ref={chatEndRef} />
+            </div>
+
+            {/* Chat Input */}
+            <form onSubmit={handleSendMessage} style={{ display: 'flex', padding: '10px', borderTop: '1px solid #ddd', backgroundColor: 'white' }}>
+              <input type="text" value={chatInput} onChange={(e) => setChatInput(e.target.value)} placeholder="Type a project name..." style={{ flex: 1, padding: '10px', border: '1px solid #ccc', borderRadius: '20px', outline: 'none', fontSize: '14px' }} required />
+              <button type="submit" style={{ marginLeft: '10px', backgroundColor: '#6200ea', color: 'white', border: 'none', borderRadius: '50%', width: '40px', height: '40px', cursor: 'pointer', display: 'flex', justifyContent: 'center', alignItems: 'center' }}>➤</button>
+            </form>
+          </div>
+        )}
+
+        {/* Floating Toggle Button */}
+        {!isChatOpen && (
+          <button onClick={() => setIsChatOpen(true)} style={{ width: '60px', height: '60px', borderRadius: '50%', backgroundColor: '#6200ea', color: 'white', border: 'none', boxShadow: '0 5px 15px rgba(98, 0, 234, 0.4)', fontSize: '30px', cursor: 'pointer', display: 'flex', justifyContent: 'center', alignItems: 'center', transition: 'transform 0.3s' }}
+                  onMouseOver={e => e.currentTarget.style.transform = 'scale(1.1)'} 
+                  onMouseOut={e => e.currentTarget.style.transform = 'scale(1)'}>
+            🤖
+          </button>
+        )}
+      </div>
 
     </div>
   );
 }
+
+// Styles
+const inputStyle = { padding: '12px', borderRadius: '6px', border: '1px solid #ddd', outline: 'none', fontSize: '14px' };
+const saveBtn = { padding: '12px', backgroundColor: '#28a745', color: 'white', border: 'none', borderRadius: '5px', cursor: 'pointer', fontWeight: 'bold', fontSize: '15px' };
 
 export default Dashboard;
